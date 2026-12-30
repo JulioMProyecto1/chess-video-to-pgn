@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+live/
+*_check/
+*.corners.json
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.pgn

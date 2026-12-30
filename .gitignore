@@ -8,3 +8,5 @@ live/
 *.webm
 *.mov
 *.pgn
+*.box.json
+*.truth

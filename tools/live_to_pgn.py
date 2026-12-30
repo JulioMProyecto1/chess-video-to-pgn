@@ -3,13 +3,18 @@
 Usage: .venv/bin/python -I tools/live_to_pgn.py [source] [options]
   source: camera number (default 0), the address of a phone or network camera (http://... or
           rtsp://...), or a video file, which is played at normal speed as if it were a camera.
+          Or the word screen: a real board in a video playing on this screen. Pause the video at the start
+          position, drag a box around it, click the corners, and play it. Nothing may cover it (X11 only).
   Aim the camera and click Done, click the corners a1, h1, h8, a8 and Done, then set up the pieces. It starts by
   itself when it sees the start position. Stop with Ctrl+C.
 Options: --corners "x,y x,y x,y x,y"  or the .corners.json of an earlier game, if nothing moved
          --name club-round-3    name of the files in live/ (default: date and time)
          --start 16.8           only for a video file: second to begin at
+         --area "x,y,w,h"       only for screen: the part to look at, instead of dragging a box
+         --fen "<FEN>"          if the game doesn't begin from the normal position
          --no-video             don't record
          --no-board             no board page
+         --record-screen        also record the whole screen with its sound, in live/<name>_screen.mkv (X11 only)
          --cores 4              processor cores for comparing positions (default 4, more hardly helps; 1 saves battery)
 While it runs, http://127.0.0.1:8771 shows the game on a board (this computer only).
 Writes live/<name>.pgn   the settled moves, updated during the game; the whole game at the end
@@ -22,7 +27,7 @@ still believable agrees on it, for SETTLE seconds. A settled move can still be c
 is printed, and the PGN is fixed. Same limits as video_to_pgn.py: the camera must not move, and
 promotions are taken to be queens. The game itself is followed by the code in video_to_pgn.py.
 """
-import argparse, http.server, importlib.util, json, os, queue, signal, sys, threading, time
+import argparse, collections, http.server, importlib.util, json, os, queue, re, signal, subprocess, sys, threading, time
 import chess, chess.pgn, chess.svg, cv2
 import numpy as np
 
@@ -34,15 +39,98 @@ EARLY = (3, 10, 30)  # look at a still board after this many samples (10 a secon
 SETTLE = 0.8         # seconds a move must have been there
 MARGIN = 12          # versions of the game within this many points of the best are still believable
 PORT = 8771          # of the board page
+CUT = .6             # source screen: if more of the picture than this changes within a second, it is another view.
+                     # Measured: hands and arms up to .43, real cuts from .73
 FIT = .67            # how much of the picture must agree with the start position
+
+
+class Screen:
+    """A part of this screen, used like a cv2.VideoCapture."""
+
+    def __init__(self, area):
+        x, y, w, h = area
+        self.w, self.h = w // 2 * 2, h // 2 * 2
+        # its own session: Ctrl+C must reach us and not ffmpeg
+        self.ffmpeg = subprocess.Popen(
+            ['ffmpeg', '-v', 'error', '-nostdin', '-f', 'x11grab', '-draw_mouse', '0', '-framerate', str(v.SAMPLE_FPS),
+             '-video_size', f'{self.w}x{self.h}', '-i', f"{os.environ.get('DISPLAY', ':0')}+{x},{y}",
+             '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-'], stdout=subprocess.PIPE, start_new_session=True)
+
+    def isOpened(self): return True
+
+    def grab(self):
+        self.data = self.ffmpeg.stdout.read(self.w * self.h * 3)
+        return len(self.data) == self.w * self.h * 3
+
+    def retrieve(self): return True, np.frombuffer(self.data, np.uint8).reshape(self.h, self.w, 3).copy()
+
+    def release(self): self.ffmpeg.kill(); self.ffmpeg.wait()
+
+
+class ScreenRecorder:
+    """Records the whole screen, and what the computer plays, until close()."""
+
+    def __init__(self, path):
+        def ask(*command):
+            try: return subprocess.run(command, capture_output=True, text=True).stdout
+            except FileNotFoundError: return ''
+        size, sink = re.search(r'dimensions:\s+(\d+x\d+)', ask('xdpyinfo')), ask('pactl', 'get-default-sink').strip()
+        self.path, self.ffmpeg = path, None
+        if not size: print("WARNING: can't record the screen (this needs X11 and xdpyinfo)", flush=True); return
+        for sound in ([True, False] if sink else [False]):
+            self.ffmpeg = subprocess.Popen(
+                ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-thread_queue_size', '256', '-f', 'x11grab', '-framerate', '30',
+                 '-video_size', size[1], '-i', os.environ.get('DISPLAY', ':0')]
+                + (['-thread_queue_size', '1024', '-f', 'pulse', '-i', sink + '.monitor', '-c:a', 'aac', '-b:a', '160k'] if sound else [])
+                + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+                   '-vf', 'crop=trunc(iw/2)*2:trunc(ih/2)*2', path],
+                stderr=subprocess.DEVNULL, start_new_session=True)  # Ctrl+C must not reach it: close() ends it properly
+            try: self.ffmpeg.wait(1)
+            except subprocess.TimeoutExpired:  # still running: it works
+                print('Recording the whole screen' + ('' if sound else ', without sound'), flush=True); return
+        self.ffmpeg = None
+        print("WARNING: can't record the screen", flush=True)
+
+    def close(self):
+        if not self.ffmpeg: return
+        self.ffmpeg.send_signal(signal.SIGINT)
+        try: self.ffmpeg.wait(15)
+        except subprocess.TimeoutExpired: self.ffmpeg.kill()
+        self.ffmpeg = None
+        print(f'Recording of the screen: {self.path}', flush=True)
+
+
+class Steady:
+    """Is this still the same view? A broadcast cuts to the players, or something covers the video."""
+
+    def __init__(self): self.seen, self.away = collections.deque(maxlen=v.SAMPLE_FPS), False
+
+    def same(self, frame):
+        small = cv2.cvtColor(cv2.resize(frame, (64, 36), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(int)
+        # also against a second ago, because a view can fade slowly into another one
+        if any((np.abs(small - old) > 20).mean() > CUT for old in list(self.seen)[:1] + list(self.seen)[-1:]):
+            if not self.away: self.seen = collections.deque([self.seen[0]], v.SAMPLE_FPS)
+            self.away = True
+            return False
+        self.seen.append(small); self.away = False
+        return True
+
+
+def ask_area():
+    print('Drag a box around the video, with the whole board in it (right click cancels)...', flush=True)
+    try: out = subprocess.run(['slop', '-f', '%x,%y,%w,%h'], capture_output=True, text=True)
+    except FileNotFoundError: sys.exit('Install slop (sudo apt install slop), or use --area "x,y,w,h"')
+    if out.returncode: sys.exit('Cancelled')
+    time.sleep(.3)  # until the box is gone from the screen
+    return out.stdout
 
 
 class Source:
     """Reads the camera in its own thread, so that slow thinking never makes us miss pictures."""
 
-    def __init__(self, name, start=0, record=None):
-        self.file = os.path.exists(name) and not name.startswith('/dev/')
-        self.cap = cv2.VideoCapture(int(name) if name.isdigit() else name)
+    def __init__(self, name, start=0, record=None, area=None):
+        self.file = not area and os.path.exists(name) and not name.startswith('/dev/')
+        self.cap = Screen(area) if area else cv2.VideoCapture(int(name) if name.isdigit() else name)
         if name.isdigit():  # without MJPG many webcams only give 640x480
             self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920); self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
@@ -50,6 +138,7 @@ class Source:
         self.start, self.record, self.writer = start, record, None
         self.frames, self.latest, self.dropped = queue.Queue(150), None, 0
         self.stop, self.done, self.wanted = threading.Event(), threading.Event(), False
+        self.steady, self.tell = None, lambda away, t: None  # set when the game begins, only for a screen
         self.thread = threading.Thread(target=self.run, daemon=True); self.thread.start()
 
     def run(self):
@@ -68,6 +157,10 @@ class Source:
                 due = max(due + 1 / v.SAMPLE_FPS, t - 1 / v.SAMPLE_FPS)
                 ok, frame = self.cap.retrieve()
                 if not ok: continue
+                if self.steady:
+                    was, same = self.steady.away, self.steady.same(frame)
+                    if self.steady.away != was: self.tell(self.steady.away, t)
+                    if not same: continue
                 self.latest = t, frame
                 if self.wanted:
                     try: self.frames.put_nowait((t, frame))
@@ -81,6 +174,7 @@ class Source:
                         self.writer.write(frame); written += 1
         finally:
             if self.writer: self.writer.release()
+            if isinstance(self.cap, Screen): self.cap.release()
             self.done.set()
 
     def first(self):
@@ -246,28 +340,34 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('source', nargs='?', default='0'); ap.add_argument('--corners')
     ap.add_argument('--name', default=time.strftime('%Y-%m-%d_%H%M%S')); ap.add_argument('--start', type=float, default=0)
+    ap.add_argument('--area'); ap.add_argument('--fen'); ap.add_argument('--record-screen', action='store_true')
     ap.add_argument('--no-video', action='store_true'); ap.add_argument('--no-board', action='store_true')
     ap.add_argument('--cores', type=int, default=min(4, os.cpu_count() or 1))
     a = ap.parse_args()
     if os.path.basename(a.name) != a.name: sys.exit('--name is only a name, without folders')
     os.makedirs(f'{BASE}/live', exist_ok=True)
     stem = f'{BASE}/live/{a.name}'
-    if any(os.path.exists(stem + e) for e in ('.pgn', '.mkv')): sys.exit(f'{stem} already exists: choose another --name')
+    if any(os.path.exists(stem + e) for e in ('.pgn', '.mkv', '_screen.mkv')): sys.exit(f'{stem} already exists: choose another --name')
     corners = None
     if a.corners:
         corners = json.load(open(a.corners)) if os.path.exists(a.corners) else [tuple(map(float, c.split(','))) for c in a.corners.split()]
         if len(corners) != 4: sys.exit('I need four corners: a1 h1 h8 a8')
+    area = None
+    if a.source == 'screen':
+        area = [int(float(n)) for n in (a.area or ask_area()).split(',')]
+        if len(area) != 4 or min(area[2:]) < 150: sys.exit('That box is too small: drag from one corner of the video to the other')
     workers = v.Workers(a.cores) if a.cores > 1 else None  # before anything starts a thread
-    board, page = chess.Board(), None
+    board, page = chess.Board(a.fen) if a.fen else chess.Board(), None
     if not a.no_board:
         try: page = BoardPage(a.name, board); print(f'Board: http://127.0.0.1:{PORT}', flush=True)
         except OSError: print(f'WARNING: no board page, because port {PORT} is in use (another game?)', flush=True)
     news = page.tell if page else lambda **_: None
-    source = Source(a.source, a.start, None if a.no_video else stem + '.mkv')
+    recorder = ScreenRecorder(stem + '_screen.mkv') if a.record_screen else None
+    source = Source(a.source, a.start, None if a.no_video else stem + '.mkv', area)
     signal.signal(signal.SIGINT, lambda *_: source.stop.set())
     signal.signal(signal.SIGTERM, lambda *_: source.stop.set())
     try:
-        if corners is None and not source.file: aim(source)
+        if corners is None and not source.file and not area: aim(source)
         size = source.first().shape[1::-1]
         if corners is None: corners = v.click_corners(source.first())
         json.dump(corners, open(stem + '.corners.json', 'w'))
@@ -286,6 +386,12 @@ def main():
         v.outline(view, source.latest[1], board, stem + '_check/setup.jpg')
         print(f'Ready: play! (Ctrl+C to stop. Moves go to {stem}.pgn)', flush=True)
         news(status='playing', note='')
+        if area:
+            def view_changed(away, t):
+                text = 'the view changed: waiting for the board to come back' if away else 'the board is back'
+                print(f"{chr(13) + chr(27) + '[K' if sys.stdout.isatty() else ''}{v.clock(t):>6}  ({text})", flush=True)
+                news(note=text.capitalize() if away else '')
+            source.tell, source.steady = view_changed, Steady()
         tty, sheet = sys.stdout.isatty(), Scoresheet(board, lambda s: print('\r\033[K' * sys.stdout.isatty() + s, flush=True))
         kept, warned = [None], [0]
 
@@ -317,8 +423,9 @@ def main():
             time.sleep(1)  # so that an open page gets the end; it keeps working after we stop
     finally:
         source.stop.set(); source.thread.join(5)
+        if recorder: recorder.close()
     if not a.no_video:
-        print(f'To convert the recording again:\n  .venv/bin/python -I tools/video_to_pgn.py {stem}.mkv --start {first[0]:.1f}')
+        print(f'To convert the recording again:\n  .venv/bin/python -I tools/video_to_pgn.py {stem}.mkv --start {first[0]:.1f}' + (f' --fen "{a.fen}"' if a.fen else ''))
 
 
 if __name__ == '__main__':

@@ -5,7 +5,19 @@ connection, and no AI model that recognises the pieces.
 
 ![The real board above, the game as the program follows it below](docs/demo.gif)
 
+It also works on your screen: a real board in a video or broadcast that is playing, or a normal flat board such as
+Lichess or chess.com.
+
+| What you have | Use |
+| --- | --- |
+| A camera pointed at a real board | `tools/live_to_pgn.py` |
+| A video file of a real board | `tools/video_to_pgn.py` |
+| A video or broadcast of a real board, playing on your screen | `tools/live_to_pgn.py screen` |
+| A flat board on your screen, or a recording of one | `tools/screen_to_pgn.py` |
+
 ## How it works
+
+For a real board:
 
 1. You click the four corners of the board once. From them, the program works out where the camera is.
 2. So for any position it can predict which pixels should show a white piece, a black piece or an empty square,
@@ -15,7 +27,8 @@ connection, and no AI model that recognises the pieces.
 
 ## Install
 
-Needs Python 3.11 or newer. Made and tested on Linux.
+Needs Python 3.11 or newer. Made and tested on Linux. The tools that look at the screen need X11 (not Wayland) and
+`ffmpeg`, `slop` and `xdpyinfo` (on Debian and Ubuntu: `sudo apt install ffmpeg slop x11-utils`).
 
 ```sh
 git clone https://github.com/JulioMProyecto1/chess-video-to-pgn.git
@@ -51,6 +64,35 @@ The moves are in `live/my-game.pgn`, updated during the game. The game is also r
 pictures. Always look at `end.jpg`: if every letter is on the right piece, the game was almost certainly followed
 correctly. Moves it isn't sure about are marked in the PGN.
 
+## A real board in a video on your screen
+
+```sh
+.venv/bin/python -I tools/live_to_pgn.py screen --name my-game
+```
+
+1. Pause the video at the start position, with the camera steady.
+2. Drag a box around the video, then click the corners a1, h1, h8, a8, and Done.
+3. When it says "Ready: play!", play the video. Stop with Ctrl+C.
+
+To begin in the middle of a game, pause there and add `--fen "<FEN>"` with that position. If the broadcast cuts to
+the players, it waits until the same view of the board is back. Keep the video visible, with nothing over it.
+
+## A flat board on your screen
+
+```sh
+.venv/bin/python -I tools/screen_to_pgn.py              # follow it live
+.venv/bin/python -I tools/screen_to_pgn.py video.mp4    # or convert a recording
+```
+
+Drag a box around the 64 squares. It learns what the pieces look like from the start position, so it doesn't depend on
+one site or piece style, and it knows underpromotions. When somebody goes back and tries other moves, they become
+variations. A new start position begins a new game in the same PGN. The board must not move, change size or be covered.
+
+Please follow the fair play rules of the site you play on.
+
+With both tools, `--record-screen` also records the whole screen, with the sound of the computer, in
+`live/<name>_screen.mkv`. Other windows and notifications are recorded too.
+
 All the options are at the top of each file, or use `--help`.
 
 ## Results so far
@@ -59,10 +101,18 @@ Tested on videos of two real tournament games, filmed from the side: 1 wrong mov
 marked as doubtful. Replayed as if live, moves appeared after about 0.4 s and were settled after about 0.9 s
 (typical times). Two games is a small test, so expect other boards and cameras to do better or worse.
 
+Parts of the same two videos, playing on a screen and followed live: every move was right, except a last one that was
+cut off halfway and was marked as doubtful.
+
+Flat boards: one game of 51 half-moves played through on Lichess and on chess.com was right on both, and so were all
+the made-up recordings of the test below.
+
 ## Limits
 
+For a real board:
+
 - The camera must not move or zoom, and the whole board must be visible.
-- The game must be followed from its start position. For a video, `--fen` can give another one.
+- The game must be followed from its start position, or from another one that you give with `--fen`.
 - Promotions are assumed to be queens.
 - Film from the side or from high up. A low camera behind a player (about 35 degrees or less) gives mistakes, often
   without marking them, because pieces hide the squares behind them.
@@ -76,9 +126,12 @@ marked as doubtful. Replayed as if live, moves appeared after about 0.4 s and we
 
 # replays a video as if it were live, and measures the delays
 .venv/bin/python -I tools/live_to_pgn_test.py game.mp4 truth.pgn "x,y x,y x,y x,y"
+
+# draws screen recordings of games, converts them and compares. The drawings of the pieces come from Scid
+.venv/bin/python -I tools/screen_to_pgn_test.py /tmp/fake-screens --pgn games.pgn --pieces scid/img/pieces
 ```
 
-The `--phone` test also needs `ffmpeg`.
+The `--phone` test and the screen test also need `ffmpeg`.
 
 ## Credits and license
 

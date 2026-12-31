@@ -40,7 +40,7 @@ python3 -m venv .venv
 ## A game being played
 
 ```sh
-.venv/bin/python -I tools/live_to_pgn.py --name my-game
+.venv/bin/python -I tools/live_to_pgn.py
 ```
 
 1. Aim the camera so that the whole board is visible, and click Done.
@@ -50,9 +50,12 @@ python3 -m venv .venv
 4. Open http://127.0.0.1:8771 to see the game on a board. A dashed outline means the move isn't settled yet.
 5. Stop with Ctrl+C.
 
-The moves are in `live/my-game.pgn`, updated during the game. The game is also recorded in `live/my-game.mkv`
-(`--no-video` turns that off). Instead of the default camera you can give another camera number, or the `http://` or
-`rtsp://` address of a stream.
+Every run gets its own folder, such as `live/game_2026-12-30_213015/`. The moves are in `game.pgn`, updated during the
+game, and the recording is in `game.mkv` (`--no-video` turns that off). With `--name club` the folder's name begins with
+`club` instead of `game`. If neither the camera nor the board has moved since an earlier game, `--corners` with the
+`game.corners.json` of that game saves you the clicking.
+
+Instead of the default camera you can give another camera number, or the `http://` or `rtsp://` address of a stream.
 
 ## A video
 
@@ -67,7 +70,7 @@ correctly. Moves it isn't sure about are marked in the PGN.
 ## A real board in a video on your screen
 
 ```sh
-.venv/bin/python -I tools/live_to_pgn.py screen --name my-game
+.venv/bin/python -I tools/live_to_pgn.py screen
 ```
 
 1. Pause the video at the start position, with the camera steady.
@@ -87,11 +90,12 @@ the players, it waits until the same view of the board is back. Keep the video v
 Drag a box around the 64 squares. It learns what the pieces look like from the start position, so it doesn't depend on
 one site or piece style, and it knows underpromotions. When somebody goes back and tries other moves, they become
 variations. A new start position begins a new game in the same PGN. The board must not move, change size or be covered.
+Following it live also makes a new folder in `live/` for every run.
 
 Please follow the fair play rules of the site you play on.
 
 With both tools, `--record-screen` also records the whole screen, with the sound of the computer, in
-`live/<name>_screen.mkv`. Other windows and notifications are recorded too.
+`game_screen.mkv` in the folder of that run. Other windows and notifications are recorded too.
 
 All the options are at the top of each file, or use `--help`.
 

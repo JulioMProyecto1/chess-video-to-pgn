@@ -8,26 +8,28 @@ Usage: .venv/bin/python -I tools/live_to_pgn.py [source] [options]
   Aim the camera and click Done, click the corners a1, h1, h8, a8 and Done, then set up the pieces. It starts by
   itself when it sees the start position. Stop with Ctrl+C.
 Options: --corners "x,y x,y x,y x,y"  or the .corners.json of an earlier game, if nothing moved
-         --name club-round-3    name of the files in live/ (default: date and time)
+         --name club            first part of the folder's name (default: game). Date and time are always added
          --start 16.8           only for a video file: second to begin at
          --area "x,y,w,h"       only for screen: the part to look at, instead of dragging a box
          --fen "<FEN>"          if the game doesn't begin from the normal position
          --no-video             don't record
          --no-board             no board page
-         --record-screen        also record the whole screen with its sound, in live/<name>_screen.mkv (X11 only)
+         --record-screen        also record the whole screen with its sound, in game_screen.mkv (X11 only)
          --cores 4              processor cores for comparing positions (default 4, more hardly helps; 1 saves battery)
 While it runs, http://127.0.0.1:8771 shows the game on a board (this computer only).
-Writes live/<name>.pgn   the settled moves, updated during the game; the whole game at the end
-       live/<name>.mkv   the recording. To convert it again in the normal way, more carefully:
-                         tools/video_to_pgn.py live/<name>.mkv (the exact command is printed)
-       live/<name>_check/setup.jpg   the outlines should sit on the pieces
+Every run gets its own folder, live/<name>_<date>_<time>/, with:
+  game.pgn             the settled moves, updated during the game; the whole game at the end
+  game.mkv             the recording. To convert it again in the normal way, more carefully:
+                       tools/video_to_pgn.py <folder>/game.mkv (the exact command is printed)
+  game.corners.json    the corners you clicked
+  game_check/setup.jpg the outlines should sit on the pieces
 
 A move is shown first as provisional ("?"). It is settled once every version of the game that is
 still believable agrees on it, for SETTLE seconds. A settled move can still be corrected later: that
 is printed, and the PGN is fixed. Same limits as video_to_pgn.py: the camera must not move, and
 promotions are taken to be queens. The game itself is followed by the code in video_to_pgn.py.
 """
-import argparse, collections, http.server, importlib.util, json, os, queue, re, signal, subprocess, sys, threading, time
+import argparse, atexit, collections, http.server, importlib.util, json, os, queue, re, shlex, signal, subprocess, sys, threading, time
 import chess, chess.pgn, chess.svg, cv2
 import numpy as np
 
@@ -305,6 +307,19 @@ class BoardPage:
         self.tell(moves=out, settled=settled, **news)
 
 
+def new_folder(name):
+    """live/<name>_<date>_<time>/ for this run. It goes away again if nothing was written in it."""
+    if os.path.basename(name) != name or name in ('', '.', '..'): sys.exit('--name is only a name, without folders')
+    path = f"{BASE}/live/{name}_{time.strftime('%Y-%m-%d_%H%M%S')}"
+    os.makedirs(path)
+
+    def tidy():
+        try: os.rmdir(path)  # only works on an empty folder
+        except OSError: pass
+    atexit.register(tidy)
+    return path
+
+
 def save(path, name, start, moves, info=None, doubt=.9):
     game = chess.pgn.Game()
     if start.board_fen() != chess.STARTING_BOARD_FEN: game.setup(start)
@@ -339,15 +354,11 @@ def main():
     cv2.setNumThreads(2)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('source', nargs='?', default='0'); ap.add_argument('--corners')
-    ap.add_argument('--name', default=time.strftime('%Y-%m-%d_%H%M%S')); ap.add_argument('--start', type=float, default=0)
+    ap.add_argument('--name', default='game'); ap.add_argument('--start', type=float, default=0)
     ap.add_argument('--area'); ap.add_argument('--fen'); ap.add_argument('--record-screen', action='store_true')
     ap.add_argument('--no-video', action='store_true'); ap.add_argument('--no-board', action='store_true')
     ap.add_argument('--cores', type=int, default=min(4, os.cpu_count() or 1))
     a = ap.parse_args()
-    if os.path.basename(a.name) != a.name: sys.exit('--name is only a name, without folders')
-    os.makedirs(f'{BASE}/live', exist_ok=True)
-    stem = f'{BASE}/live/{a.name}'
-    if any(os.path.exists(stem + e) for e in ('.pgn', '.mkv', '_screen.mkv')): sys.exit(f'{stem} already exists: choose another --name')
     corners = None
     if a.corners:
         corners = json.load(open(a.corners)) if os.path.exists(a.corners) else [tuple(map(float, c.split(','))) for c in a.corners.split()]
@@ -356,6 +367,8 @@ def main():
     if a.source == 'screen':
         area = [int(float(n)) for n in (a.area or ask_area()).split(',')]
         if len(area) != 4 or min(area[2:]) < 150: sys.exit('That box is too small: drag from one corner of the video to the other')
+    folder = new_folder(a.name)
+    a.name, stem = os.path.basename(folder), folder + '/game'
     workers = v.Workers(a.cores) if a.cores > 1 else None  # before anything starts a thread
     board, page = chess.Board(a.fen) if a.fen else chess.Board(), None
     if not a.no_board:
@@ -425,7 +438,7 @@ def main():
         source.stop.set(); source.thread.join(5)
         if recorder: recorder.close()
     if not a.no_video:
-        print(f'To convert the recording again:\n  .venv/bin/python -I tools/video_to_pgn.py {stem}.mkv --start {first[0]:.1f}' + (f' --fen "{a.fen}"' if a.fen else ''))
+        print(f'To convert the recording again:\n  .venv/bin/python -I tools/video_to_pgn.py {shlex.quote(stem)}.mkv --start {first[0]:.1f}' + (f' --fen "{a.fen}"' if a.fen else ''))
 
 
 if __name__ == '__main__':

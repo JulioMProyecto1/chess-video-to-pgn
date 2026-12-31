@@ -7,11 +7,12 @@ Usage: .venv/bin/python -I tools/screen_to_pgn.py                 follow a board
 Options: --box "x,y,size"      left, top and size of the board in pixels, instead of dragging
          --start 12.5 --end 600   only for a video: seconds to begin and stop at
          --fen "<FEN>"         if the game doesn't begin from the normal position
-         --name my-game        live only: name of the files in live/ (default: date and time)
+         --name my-game        live only: first part of the folder's name (default: game). Date and time are always added
          --no-video            live only: don't record
          --no-board            live only: no board page at http://127.0.0.1:8771
-         --record-screen       live only: also record the whole screen with its sound, in live/<name>_screen.mkv
-Writes <video>.pgn (or -2.pgn... it never overwrites one), or live/<name>.pgn and .mkv
+         --record-screen       live only: also record the whole screen with its sound, in game_screen.mkv
+Writes <video>.pgn (or -2.pgn... it never overwrites one). Live: game.pgn and game.mkv, in a new folder
+       live/<name>_<date>_<time>/ for every run
        <same name>_check/end.jpg   the final position written over the last picture: look at it
        <same name>_check/lost_*.jpg   moments that couldn't be followed
 
@@ -23,7 +24,7 @@ goes back to an earlier position, the new moves become a variation; the longest 
 A new start position after a game begins a new game in the same PGN. After a cut of more than 8
 half-moves the rest is saved as a separate game that begins from the position on the board.
 """
-import argparse, collections, importlib.util, json, os, queue, re, signal, subprocess, sys, threading, time
+import argparse, collections, importlib.util, json, os, queue, re, shlex, signal, subprocess, sys, threading, time
 import chess, chess.pgn, cv2
 import numpy as np
 
@@ -695,7 +696,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('video', nargs='?'); ap.add_argument('--box'); ap.add_argument('--fen')
     ap.add_argument('--start', type=float, default=0); ap.add_argument('--end', type=float)
-    ap.add_argument('--name', default=time.strftime('%Y-%m-%d_%H%M%S'))
+    ap.add_argument('--name', default='game')
     ap.add_argument('--no-video', action='store_true'); ap.add_argument('--no-board', action='store_true')
     ap.add_argument('--record-screen', action='store_true')
     a = ap.parse_args()
@@ -703,10 +704,8 @@ def main():
     board = chess.Board(a.fen) if a.fen else chess.Board()
     say = lambda s: print(s, flush=True)
     if live:
-        if os.path.basename(a.name) != a.name: sys.exit('--name is only a name, without folders')
-        os.makedirs(f'{BASE}/live', exist_ok=True)
-        stem = f'{BASE}/live/{a.name}'
-        if any(os.path.exists(stem + e) for e in ('.pgn', '.mkv', '_screen.mkv')): sys.exit(f'{stem} already exists: choose another --name')
+        folder = load('live_to_pgn').new_folder(a.name)
+        a.name, stem = os.path.basename(folder), folder + '/game'
         out, whole = stem + '.pgn', screenshot().shape[1::-1]
     else:
         stem, k = os.path.splitext(a.video)[0], 2
@@ -785,7 +784,7 @@ def main():
     print(f'\nSaved {out}\nCompare the final position with the picture: {check}/end.jpg')
     if game.problems:
         print(f"{len(game.problems)} moments I couldn't follow (pictures in {check}/):", *(f'  {clock(t):>6}  after {n}' for t, n in game.problems), sep='\n')
-    if live and not a.no_video: print(f'To convert the recording again:\n  .venv/bin/python -I tools/screen_to_pgn.py {stem}.mkv')
+    if live and not a.no_video: print(f'To convert the recording again:\n  .venv/bin/python -I tools/screen_to_pgn.py {shlex.quote(stem)}.mkv')
 
 
 if __name__ == '__main__':

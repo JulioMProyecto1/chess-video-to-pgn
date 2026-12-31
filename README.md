@@ -14,6 +14,7 @@ Lichess or chess.com.
 | A video file of a real board | `tools/video_to_pgn.py` |
 | A video or broadcast of a real board, playing on your screen | `tools/live_to_pgn.py screen` |
 | A flat board on your screen, or a recording of one | `tools/screen_to_pgn.py` |
+| Somebody else with a phone and a real board | `tools/share_live.py` |
 
 ## How it works
 
@@ -97,6 +98,34 @@ Please follow the fair play rules of the site you play on.
 With both tools, `--record-screen` also records the whole screen, with the sound of the computer, in
 `game_screen.mkv` in the folder of that run. Other windows and notifications are recorded too.
 
+## Letting other people use it from their phone
+
+```sh
+.venv/bin/python -I tools/share_live.py             # only your own devices, through Tailscale
+.venv/bin/python -I tools/share_live.py --public    # anyone on the internet who has the link
+```
+
+Your visitors open a link in the browser of their phone, point it at a real board and see the moves while they play. They
+install nothing: your computer does the work. The page is in English and Spanish.
+
+This needs [Tailscale](https://tailscale.com) on your computer, with HTTPS certificates turned on, and
+[Funnel](https://tailscale.com/kb/1223/funnel) for `--public`. Use `--local` to try it without Tailscale, on the same
+computer.
+
+1. Start it and send the address it prints.
+2. The visitor types a name, and their phone shows a code of four digits. They tell you the code, and you type it in the
+   terminal. Nobody gets in without that.
+3. They fix the phone, drag four circles to the corners of the board, show where White sits, and play.
+4. At the end they can save or share the PGN. You have it too, in `live/visitor-<name>_<date>_<time>/`.
+
+Up to 3 visitors can play at the same time (`--visitors 5` for more). See their games at http://127.0.0.1:8771. In the
+terminal, `stop ana` ends the visit of Ana, `n` refuses everybody who is waiting, and `q` stops everything, including the
+address.
+
+The phone sends small pictures of the board, about 250 KB per second, and keeps them while there is no connection. Your
+computer doesn't keep them, unless you start it with `--record`; the page tells the visitor which of the two it is. With
+`--public`, strangers can find the address and ask to connect, so stop the tool when you don't need it.
+
 All the options are at the top of each file, or use `--help`.
 
 ## Results so far
@@ -107,6 +136,10 @@ marked as doubtful. Replayed as if live, moves appeared after about 0.4 s and we
 
 Parts of the same two videos, playing on a screen and followed live: every move was right, except a last one that was
 cut off halfway and was marked as doubtful.
+
+Visitors: tried with one real Android phone, and with up to 6 simulated phones sending recorded games at the same time. On a
+laptop with an Intel Core Ultra 7 155H every move was right, and with 6 games the moves appeared at most 0.9 s later than
+with one. iPhones haven't been tried.
 
 Flat boards: one game of 51 half-moves played through on Lichess and on chess.com was right on both, and so were all
 the made-up recordings of the test below.

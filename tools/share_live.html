@@ -1,0 +1,186 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="icon" href="data:,">
+<title>Chess game to PGN</title><style>
+/* The visitor's page, served by share_live.py, which fills in the two markers in the script. Same look as live_board.html. */
+:root{--bg:#1d2125;--panel:#282d33;--line:#3a4149;--text:#e6e8ea;--mut:#a3abb3;--acc:#6cb2e8;--good:#7cc47f;--bad:#ee8576;--last:#f2d45c}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{height:100%}body{margin:0;overflow-x:hidden;background:var(--bg);color:var(--text);font:17px/1.45 system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+section{padding:16px;max-width:520px;margin:0 auto}h1{font-size:22px;margin:4px 0 10px}p{margin:0 0 12px}ul{margin:0 0 14px;padding-left:20px}li{margin:5px 0}.mut{color:var(--mut);font-size:15px}
+input{font:inherit;width:100%;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);margin:4px 0 12px}
+button{font:inherit;min-height:46px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 16px;cursor:pointer}
+button.main{background:var(--acc);border-color:var(--acc);color:#10202c;font-weight:600}button:disabled{opacity:.5}button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.err{color:var(--bad);min-height:24px}
+#code{font-size:64px;font-weight:700;letter-spacing:12px;text-align:center;margin:10px 0;font-variant-numeric:tabular-nums}
+#aim{max-width:none;padding:0}#cam{position:relative;margin:0 auto;background:#000;touch-action:none}#cam video{display:block;width:100%;height:100%}
+#cam svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;touch-action:none}
+#zoom{position:absolute;top:8px;width:132px;height:132px;border-radius:50%;border:3px solid #fff;pointer-events:none}
+#tools{padding:10px 14px;max-width:760px;margin:0 auto}#tools p{margin-bottom:8px}
+#play{max-width:none;display:grid;grid-template-columns:min(100%,calc(100vh - 24px)) minmax(230px,420px);justify-content:center;gap:14px;padding:12px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;width:100%;border-radius:4px;overflow:hidden;align-self:start}
+#board div{position:relative;aspect-ratio:1}.l{background:#dfe3e6}.d{background:#7f9bb3}#board svg{position:absolute;inset:0;width:100%;height:100%}
+#board .last::before{content:"";position:absolute;inset:0;background:#f2d45c88}#board .maybe::before{content:"";position:absolute;inset:0;border:4px dashed #f2d45c}
+#side{display:flex;flex-direction:column;gap:10px;min-width:0}#st{font-weight:600}#st.on{color:var(--good)}#st.off{color:var(--bad)}
+#moves{background:var(--panel);border-radius:8px;padding:10px 12px;overflow-wrap:anywhere;max-height:40vh;overflow:auto;font-variant-numeric:tabular-nums}#moves .q{color:var(--mut);text-decoration:underline dashed;text-underline-offset:4px}
+#lang{min-height:38px;padding:5px 14px;font-size:15px;color:var(--mut);display:block;margin:10px 0 0 auto}#join #lang{margin:0 0 6px auto}
+#small{width:120px;border-radius:6px;background:#000}
+@media(orientation:landscape){#aim{display:flex;justify-content:center;align-items:flex-start}#cam{margin:0;flex:none}#tools{margin:0;width:236px;flex:none}#tools .row{flex-direction:column}#hint{font-size:15px}}
+@media(orientation:portrait){#play{grid-template-columns:1fr}}
+</style></head><body>
+<section id="join"><button id="lang" type="button"></button><h1>Turn your chess game into a PGN</h1>
+<p>Put your phone on a stand, pointed at a real chessboard. The moves appear here while you play.</p>
+<ul><li>The phone has to stay completely still, so use a stand and plug it in.</li><li>The whole board must be visible, from the side or from high up.</li><li>Begin with all the pieces in the start position.</li></ul>
+<form id="f"><label for="name">Your name</label><input id="name" maxlength="24" autocomplete="given-name" required><button class="main" id="go">Ask to connect</button></form>
+<p class="err" id="e1" role="alert"></p><p class="mut" id="privacy"></p></section>
+
+<section id="wait" hidden><h1>Almost there</h1><p>Send this code to the person who gave you the link:</p><div id="code"></div><p id="busy" class="mut" role="status"></p><p class="mut">Keep this page open. It continues by itself.</p></section>
+
+<section id="aim" hidden><div id="cam"><video id="v" playsinline muted autoplay></video><svg id="o"></svg><canvas id="zoom" width="264" height="264" hidden></canvas></div>
+<div id="tools"><p id="hint">Fix the phone first. Then drag the four circles to the corners of the 64 squares, not of the wooden rim. The thin lines should follow the squares.</p>
+<div class="row"><button id="turn">White sits on another side</button><button class="main" id="start">Start</button></div><p class="err" id="e2" role="alert"></p></div></section>
+
+<section id="play" hidden><div id="board" role="img" aria-label="Chess board"></div><div id="side"><div id="st" role="status"></div><div id="note" role="status"></div><div id="moves" hidden></div>
+<div class="row" id="during"><button id="adjust">Adjust the corners</button><button id="fin">Finish the game</button></div>
+<div class="row" id="after" hidden><button class="main" id="share">Save or share the PGN</button><button id="copy">Copy it</button><button id="again">Another game</button></div>
+<p class="mut" id="net" role="status"></p><canvas id="small" hidden></canvas></div></section>
+
+<section id="out" hidden><h1>The visit is over</h1><p id="why"></p><div class="row"><button class="main" id="share2" hidden>Save or share the PGN</button><button onclick="location.reload()">Start again</button></div></section>
+<script>
+const PIECES=/*PIECES*/{},RECORD=/*RECORD*/false;
+const $=id=>document.getElementById(id),V=$('v'),NS='http://www.w3.org/2000/svg',FPS=10,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let key='',phase='join',version='',news=null,pgn=null,stream=null,lock=null;
+// ---- languages. English is the key; put() remembers it, so that everything can change while the page is in use
+const ES={'Chess game to PGN':'Partida de ajedrez a PGN','Turn your chess game into a PGN':'Convierte tu partida de ajedrez en un PGN',
+'Put your phone on a stand, pointed at a real chessboard. The moves appear here while you play.':'Pon el celular en un soporte, apuntando a un tablero de verdad. Las jugadas aparecen aquí mientras juegas.',
+'The phone has to stay completely still, so use a stand and plug it in.':'El celular no se puede mover nada: usa un soporte y déjalo conectado al cargador.',
+'The whole board must be visible, from the side or from high up.':'Se tiene que ver todo el tablero, desde un lado o desde arriba.',
+'Begin with all the pieces in the start position.':'Empieza con todas las piezas en la posición inicial.','Your name':'Tu nombre','Ask to connect':'Pedir permiso',
+'Small pictures of the board go to the computer that follows the game. They are recorded there as a video, without sound.':'El celular envía imágenes pequeñas del tablero al computador que sigue la partida. Allá quedan grabadas como video, sin sonido.',
+'Small pictures of the board go to the computer that follows the game. They are not kept there, only the moves and your name.':'El celular envía imágenes pequeñas del tablero al computador que sigue la partida. Allá no se guardan: solo quedan las jugadas y tu nombre.',
+'Almost there':'Ya casi','Send this code to the person who gave you the link:':'Envía este código a la persona que te pasó el enlace:','Keep this page open. It continues by itself.':'Deja esta página abierta. Continúa sola.',
+'All places are taken now, so it may take a while.':'Ahora todos los lugares están ocupados, así que puede tardar un poco.','Waiting for permission…':'Esperando permiso…',
+'Fix the phone first. Then drag the four circles to the corners of the 64 squares, not of the wooden rim. The thin lines should follow the squares.':'Primero deja fijo el celular. Luego arrastra los cuatro círculos a las esquinas de las 64 casillas, no del borde de madera. Las líneas finas deben coincidir con las casillas.',
+'White sits on another side':'Las blancas están en otro lado','Start':'Empezar','WHITE':'BLANCAS','Chess board':'Tablero de ajedrez',
+'Adjust the corners':'Ajustar las esquinas','Finish the game':'Terminar la partida','Tap again to finish':'Toca otra vez para terminar','Finishing…':'Terminando…',
+'Save or share the PGN':'Guardar o compartir el PGN','Copy it':'Copiarlo','Copied':'Copiado',"Can't copy":'No se pudo copiar','Another game':'Otra partida','The visit is over':'La visita terminó','Start again':'Empezar de nuevo',
+'This browser gives no access to the camera. Try Chrome, or Safari on an iPhone.':'Este navegador no da acceso a la cámara. Prueba con Chrome, o con Safari en un iPhone.',
+"Can't reach the computer. It may be switched off.":'No hay conexión con el computador. Puede que esté apagado.',"Can't reach the computer. Try again.":'No hay conexión con el computador. Intenta otra vez.',
+'I need permission to use the camera. Allow it in the browser, and load this page again.':'Necesito permiso para usar la cámara. Permítelo en el navegador y vuelve a cargar la página.',
+'The camera was switched off. Load the page again.':'La cámara se apagó. Vuelve a cargar la página.','The circles are crossed. Drag each one to its own corner.':'Los círculos están cruzados. Arrastra cada uno a su esquina.',
+'No connection. Go on playing: the pictures are kept on this phone and sent later.':'Sin conexión. Sigue jugando: las imágenes se guardan en este celular y se envían después.',
+'The picture turned. Put the phone back as it was.':'La imagen giró. Vuelve a poner el celular como estaba.',
+'Looking for the start position…':'Buscando la posición inicial…','● Play! I follow the game':'● ¡A jugar! Estoy siguiendo la partida','Game finished':'Partida terminada','Starting…':'Empezando…',
+// from share_live.py
+'The board is too small in the picture. Move the phone closer.':'El tablero se ve muy pequeño. Acerca el celular.','Pictures are missing':'Faltan imágenes','Bad time':'Hora inválida','Bad picture':'Imagen inválida',
+'No pictures arrived any more, so the game was closed.':'Dejaron de llegar imágenes, así que la partida se cerró.','Something went wrong on the computer. Please start again.':'Algo falló en el computador. Empieza de nuevo, por favor.',
+'Stopped before the start position was seen.':'Se detuvo antes de ver la posición inicial.','The board fits no legal game any more: the game ended, or the phone or the board moved.':'El tablero ya no corresponde a ninguna partida legal: la partida terminó, o se movió el celular o el tablero.',
+'Type your name':'Escribe tu nombre','Too many people are waiting. Try again in a few minutes.':'Hay demasiadas personas esperando. Intenta en unos minutos.','Your visit is over. Load the page again to ask for a new one.':'Tu visita terminó. Vuelve a cargar la página para pedir otra.',
+'You need permission first':'Primero necesitas permiso','The time of this visit is over.':'Se acabó el tiempo de esta visita.','Connection lost.':'Se perdió la conexión.','Bad corners':'Esquinas inválidas',
+'These corners make no sense. Drag each one to a corner of the board.':'Estas esquinas no tienen sentido. Arrastra cada una a una esquina del tablero.','Started again.':'Se empezó de nuevo.',
+'The computer is still busy with the last game. Try again.':'El computador sigue ocupado con la partida anterior. Intenta otra vez.','Try again':'Intenta otra vez','No game':'No hay partida','Bad message':'Mensaje inválido',
+'The visit was ended.':'La persona a cargo terminó la visita.','Not this time, sorry.':'Esta vez no, lo siento.','Wrong address':'Dirección equivocada','Not found':'No existe','Too big':'Demasiado grande','The computer stopped.':'El computador se detuvo.'};
+const PARTS=[[/Not yet: something is different around (\w\d)\. Has the game already begun\?/,'Todavía no: algo es distinto cerca de $1. ¿Ya empezó la partida?'],
+[/Not yet: only (\d+)% of the board looks right\. If all the pieces are ready, check the corners and the side of White\./,'Todavía no: solo el $1% del tablero coincide. Si las piezas ya están listas, revisa las esquinas y el lado de las blancas.'],
+[/Corrected at ([\d:]+): an earlier move was wrong/,'Corregido en $1: una jugada anterior estaba mal'],[/Not sure about: /,'Con dudas: '],[/Something went wrong: /,'Algo falló: '],[/Can't open the camera: /,'No se puede abrir la cámara: '],
+[/Sending (\d+) seconds of pictures that are still waiting…/,'Enviando $1 segundos de imágenes pendientes…']];
+let lang=/^en/i.test(navigator.language)?'en':'es';try{lang=localStorage.getItem('lang')||lang}catch{}
+function T(s){if(lang=='en'||!s)return s;if(ES[s])return ES[s];for(const[a,b]of PARTS)s=s.replace(a,b);for(const k in ES)if(k.length>12&&k.at(-1)=='.')s=s.replace(k,ES[k]);return s}
+const put=(e,s)=>{e.en=s;const t=T(s);if(e.textContent!=t)e.textContent=t};
+function speak(l){lang=l;document.documentElement.lang=l;document.title=T('Chess game to PGN');$('board').setAttribute('aria-label',T('Chess board'));$('lang').textContent=l=='es'?'English':'Español';$('lang').lang=l=='es'?'en':'es';
+ document.querySelectorAll('h1,p,li,label,button,#st,#note').forEach(e=>{if(e.id!='lang')put(e,e.en??e.textContent)});if(phase=='aim'&&P)draw()}
+$('lang').onclick=()=>{const l=lang=='es'?'en':'es';try{localStorage.setItem('lang',l)}catch{}speak(l)};
+// the button moves along with the visitor
+function stage(p){phase=p;for(const s of ['join','wait','aim','play','out'])$(s).hidden=s!=p;p=='join'?$('join').prepend($('lang')):$(p=='aim'?'tools':p=='play'?'side':p).append($('lang'))}
+async function ask(path,opt={}){const c=new AbortController(),t=setTimeout(()=>c.abort(),25000);
+ try{const r=await fetch(path,{...opt,headers:{'X-Key':key,...opt.headers},signal:c.signal}),d=await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d}finally{clearTimeout(t)}}
+const post=(path,data)=>ask(path,{method:'POST',body:JSON.stringify(data)});
+
+// ---- asking for permission
+$('f').onsubmit=async e=>{e.preventDefault();$('go').disabled=true;put($('e1'),'');
+ try{if(!navigator.mediaDevices?.getUserMedia)throw Error('This browser gives no access to the camera. Try Chrome, or Safari on an iPhone.');
+  const d=await post('/join',{name:$('name').value});key=d.token;$('code').textContent=d.code;stage('wait');poll()}
+ catch(x){put($('e1'),x.status||x.name=='Error'?x.message:"Can't reach the computer. It may be switched off.")}$('go').disabled=false};
+async function poll(){let bad=0;for(;;){
+ if(phase=='wait'||phase=='aim'||(phase=='play'&&!up.on)){try{got(await ask('/state?v='+version));bad=0;online(true)}catch(x){if(x.status==403)return over(x.message);if(++bad>2)online(false)}}
+ if(phase=='out')return;await sleep(phase=='wait'?1000:phase=='aim'?5000:600)}}
+function over(why){up.on=false;stream?.getTracks().forEach(t=>t.stop());lock?.release?.();put($('why'),why);$('share2').hidden=!news?.moves.length;stage('out')}
+function got(d){if(phase=='out')return;if(d.phase=='out')return over(d.note);
+ if(d.phase=='waiting'){put($('busy'),d.busy?'All places are taken now, so it may take a while.':'Waiting for permission…');return}
+ if(phase=='wait')return camera();
+ if(d.news&&phase=='play'){news=d.news;version=d.version;pgn=d.pgn;show()}}
+
+// ---- the camera
+async function camera(){stage('aim');put($('e2'),'');$('start').disabled=true;
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}})}
+ catch(x){put($('e2'),x.name=='NotAllowedError'?'I need permission to use the camera. Allow it in the browser, and load this page again.':"Can't open the camera: "+x.message);return}
+ V.srcObject=stream;await V.play().catch(()=>{});awake();while(!V.videoWidth)await sleep(50);fit();$('start').disabled=false;
+ stream.getVideoTracks()[0].onended=()=>{if(phase!='out')for(const e of ['net','e2'])put($(e),'The camera was switched off. Load the page again.')}}
+async function awake(){try{lock=await navigator.wakeLock?.request('screen')}catch{}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&stream&&phase!='out'){awake();V.play().catch(()=>{})}});
+
+// ---- the corners: P goes around the board, seen from above, from the bottom left one. White sits between P[side] and the next
+let P=null,side=1,W=0,H=0,held=null,grab=[0,0];
+function fit(){if(!V.videoWidth)return;const w=V.videoWidth,h=V.videoHeight;
+ if(w!=W||h!=H){W=w;H=h;const s=Math.min(w,h)*.33,x=w/2,y=h/2;P=[[x-s*1.15,y+s],[x+s*1.15,y+s],[x+s*.9,y-s],[x-s*.9,y-s]]}
+ const X=document.documentElement.clientWidth,Y=document.documentElement.clientHeight,wide=matchMedia('(orientation:landscape)').matches,k=Math.min((X-(wide?240:0))/w,Math.max(160,Y-(wide?0:210))/h);$('cam').style.width=w*k+'px';$('cam').style.height=h*k+'px';$('o').setAttribute('viewBox',`0 0 ${w} ${h}`);draw()}
+addEventListener('resize',()=>{if(phase=='aim')fit()});V.addEventListener('resize',()=>{if(phase=='aim')fit();else if(phase=='play'&&up.on&&(V.videoWidth!=W||V.videoHeight!=H))turned()});
+// from the square (0..1, 0..1) to the picture, through the four corners
+function map(q){const[a,b,c,d]=q,dx1=b[0]-c[0],dx2=d[0]-c[0],sx=a[0]-b[0]+c[0]-d[0],dy1=b[1]-c[1],dy2=d[1]-c[1],sy=a[1]-b[1]+c[1]-d[1],n=dx1*dy2-dx2*dy1,g=(sx*dy2-dx2*sy)/n,h=(dx1*sy-sx*dy1)/n;
+ return(u,v)=>{const w=g*u+h*v+1;return[((b[0]-a[0]+g*b[0])*u+(d[0]-a[0]+h*d[0])*v+a[0])/w,((b[1]-a[1]+g*b[1])*u+(d[1]-a[1]+h*d[1])*v+a[1])/w]}}
+const good=()=>P.every((a,i)=>{const b=P[(i+1)%4],c=P[(i+2)%4];return(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])<0});
+function draw(){const o=$('o'),k=W/$('cam').clientWidth,add=(n,a,t)=>{const e=document.createElementNS(NS,n);for(const x in a)e.setAttribute(x,a[x]);if(t)e.textContent=t;o.append(e)};o.replaceChildren();
+ const ok=good(),c=ok?'#6cb2e8':'#ee8576';
+ if(ok){const m=map(P);for(let i=1;i<8;i++)for(const[a,b]of[[m(i/8,0),m(i/8,1)],[m(0,i/8),m(1,i/8)]])add('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:c,'stroke-width':1.2*k,opacity:.8})}
+ add('polygon',{points:P.join(' '),fill:'none',stroke:c,'stroke-width':2.5*k});
+ const a=P[side],b=P[(side+1)%4];add('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':5*k});
+ const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,cx=P.reduce((s,p)=>s+p[0],0)/4,cy=P.reduce((s,p)=>s+p[1],0)/4,l=Math.hypot(mx-cx,my-cy)||1,tx=Math.max(48*k,Math.min(W-48*k,mx+(mx-cx)/l*34*k)),ty=Math.max(16*k,Math.min(H-8*k,my+(my-cy)/l*24*k+6*k));
+ add('text',{x:tx,y:ty,fill:'#fff',stroke:'#000','stroke-width':4*k,'paint-order':'stroke','font-size':18*k,'font-weight':700,'text-anchor':'middle'},T('WHITE'));
+ P.forEach((p,i)=>add('circle',{cx:p[0],cy:p[1],r:(held===i?6:15)*k,fill:'#ffffff33',stroke:'#f2d45c','stroke-width':3*k}))}
+const at=e=>{const r=$('o').getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]};
+$('o').onpointerdown=e=>{if(!P)return;const[x,y]=at(e);let d;[held,d]=P.map((p,i)=>[i,Math.hypot(p[0]-x,p[1]-y)]).sort((a,b)=>a[1]-b[1])[0];grab=[P[held][0]-x,P[held][1]-y];$('o').setPointerCapture(e.pointerId);e.preventDefault();lens();draw()};
+$('o').onpointermove=e=>{if(held==null)return;const[x,y]=at(e);P[held]=[Math.max(0,Math.min(W,x+grab[0])),Math.max(0,Math.min(H,y+grab[1]))];draw()};
+$('o').onpointerup=$('o').onpointercancel=()=>{held=null;$('zoom').hidden=true;draw()};
+function lens(){if(held==null)return;const z=$('zoom'),g=z.getContext('2d'),[x,y]=P[held],n=W/$('cam').clientWidth*132/3;z.hidden=false;z.style.left=x<W/2?'auto':'8px';z.style.right=x<W/2?'8px':'auto';
+ g.fillStyle='#000';g.fillRect(0,0,264,264);g.drawImage(V,x-n/2,y-n/2,n,n,0,0,264,264);g.strokeStyle='#f2d45c';g.lineWidth=2;g.beginPath();g.moveTo(132,100);g.lineTo(132,164);g.moveTo(100,132);g.lineTo(164,132);g.stroke();requestAnimationFrame(lens)}
+$('turn').onclick=()=>{side=(side+1)%4;draw()};
+$('start').onclick=async()=>{put($('e2'),'');if(!good()){put($('e2'),'The circles are crossed. Drag each one to its own corner.');return}
+ $('start').disabled=true;try{await up.stop();const d=await post('/corners',{width:W,height:H,corners:[0,1,2,3].map(i=>P[(side+i)%4])});news=pgn=null;version='';stage('play');up.start(d.crop)}
+ catch(x){x.status==403?over(x.message):put($('e2'),x.status?x.message:"Can't reach the computer. Try again.")}$('start').disabled=false};
+
+// ---- sending pictures. They stay in `box` until the computer says it has them
+const up={on:false,box:[],first:0,run:0,timer:0,busy:Promise.resolve(),
+ start(c){this.on=true;this.box=[];this.first=0;const me=++this.run,s=$('small'),g=s.getContext('2d',{alpha:false});s.width=c.width;s.height=c.height;s.hidden=false;g.imageSmoothingQuality='high';let taking=0,n=0;
+  this.timer=setInterval(()=>{if(taking>2||V.readyState<2||V.videoWidth!=W||this.box.length>4000||(this.box.length>300&&n++%3))return;const t=performance.now()/1000;g.drawImage(V,c.x,c.y,c.w,c.h,0,0,c.width,c.height);taking++;
+   s.toBlob(async b=>{const a=b&&await b.arrayBuffer();taking--;if(a&&me==this.run&&this.on){let i=this.box.length;while(i&&this.box[i-1][0]>t)i--;if(i==this.box.length&&i>=this.sent)this.box.push([t,a])}},'image/jpeg',.85)},1000/FPS);
+  this.busy=this.send(me)},
+ sent:0,
+ async stop(){this.on=false;clearInterval(this.timer);this.run++;await this.busy},
+ async send(me){let bad=0;while(this.on&&me==this.run){
+  let n=0,size=0;while(n<this.box.length&&n<40&&size<900000)size+=12+this.box[n++][1].byteLength;
+  if(n<3){await sleep(100);if(!n){try{got(await ask('/state?v='+version))}catch{}}if(n<3&&this.box.length<3)continue}
+  const m=new Uint8Array(size),d=new DataView(m.buffer);let i=0;for(const[t,a]of this.box.slice(0,n)){d.setFloat64(i,t,true);d.setUint32(i+8,a.byteLength,true);m.set(new Uint8Array(a),i+12);i+=12+a.byteLength}
+  this.sent=n;
+  try{const r=await ask(`/pictures?first=${this.first}&v=${version}`,{method:'POST',body:m});if(me!=this.run)return;const k=Math.max(0,r.next-this.first);this.box.splice(0,k);this.first+=k;this.sent=0;bad=0;online(true);got(r);if(!k)await sleep(500)}
+  catch(x){this.sent=0;if(me!=this.run)return;if(x.status==403)return over(x.message);if(x.status&&x.status!=502&&x.status!=503&&x.status!=504&&++bad>5){this.halt();put($('note'),'Something went wrong: '+x.message);return}online(false);await sleep(1000)}}},
+ halt(){this.on=false;clearInterval(this.timer);$('small').hidden=true}};
+let lost=false;function online(yes){lost=!yes;put($('net'),yes?(up.on&&up.box.length>50?`Sending ${Math.round(up.box.length/FPS)} seconds of pictures that are still waiting…`:''):'No connection. Go on playing: the pictures are kept on this phone and sent later.')}
+function turned(){put($('note'),'The picture turned. Put the phone back as it was.')}
+
+// ---- the game
+const FEN='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+function board(fen,m,maybe){const B=$('board'),c=[];fen.split('/').forEach((r,y)=>{let x=0;for(const p of r)if(+p)for(let i=0;i<+p;i++)c.push([x++,y]);else c.push([x++,y,p])});
+ B.replaceChildren(...c.map(([x,y,p])=>{const d=document.createElement('div'),s='abcdefgh'[x]+(8-y);d.className=(x+y)%2?'d':'l';if(m&&(m.slice(0,2)==s||m.slice(2,4)==s))d.classList.add(maybe?'maybe':'last');if(p)d.innerHTML=`<svg viewBox="0 0 45 45">${PIECES[p]}</svg>`;return d}))}
+const WORDS={waiting:'Looking for the start position…',playing:'● Play! I follow the game',finished:'Game finished'};
+function show(){const n=news,m=n?.moves??[],l=m.at(-1),done=n?.status=='finished';board(l?l.fen:FEN,l?.uci,m.length>(n?.settled??0));put($('st'),WORDS[n?.status]??'Starting…');$('st').className=n?.status=='playing'?'on':'';put($('note'),n?.note||'');
+ $('moves').hidden=!m.length;$('moves').replaceChildren(...m.map((x,i)=>{const s=document.createElement('span');s.textContent=(i%2?'':i/2+1+'.\u00a0')+x.san+' ';if(i>=n.settled)s.className='q';return s}));$('moves').scrollTop=1e6;
+ $('adjust').hidden=n?.status=='playing';$('during').hidden=done;$('after').hidden=!done;$('share').hidden=$('copy').hidden=!m.length;if(done&&up.on)up.halt();if(done)put($('net'),'')}
+let sure=0;$('fin').onclick=async()=>{if(!sure){put($('fin'),'Tap again to finish');sure=setTimeout(()=>{sure=0;put($('fin'),'Finish the game')},4000);return}
+ clearTimeout(sure);sure=0;$('fin').disabled=true;put($('fin'),'Finishing…');clearInterval(up.timer);
+ for(let i=0;i<100&&up.on&&up.box.length&&!lost;i++){if(up.box.length<3)break;await sleep(100)}
+ await up.stop();try{got(await post('/finish?v='+version,{}))}catch(x){put($('note'),x.status?x.message:"Can't reach the computer. Try again.")}$('small').hidden=true;$('fin').disabled=false;put($('fin'),'Finish the game')};
+$('again').onclick=$('adjust').onclick=async()=>{await up.stop();$('small').hidden=true;stage('aim');fit()};
+const text=()=>pgn||`[Event "Game"]\n[Date "${new Date().toLocaleDateString('sv').replaceAll('-','.')}"]\n[Result "*"]\n\n${news.moves.map((m,i)=>(i%2?'':i/2+1+'. ')+m.san).join(' ')} *\n`;
+$('share').onclick=$('share2').onclick=async()=>{const f=new File([text()],'game.pgn',{type:'application/x-chess-pgn'}),t=new File([text()],'game.pgn.txt',{type:'text/plain'});
+ for(const x of [f,t])if(navigator.canShare?.({files:[x]}))try{return await navigator.share({files:[x]})}catch(e){if(e.name=='AbortError')return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download='game.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(text());put($('copy'),'Copied')}catch{put($('copy'),"Can't copy")}setTimeout(()=>put($('copy'),'Copy it'),2000)};
+board(FEN);put($('privacy'),'Small pictures of the board go to the computer that follows the game. '+(RECORD?'They are recorded there as a video, without sound.':'They are not kept there, only the moves and your name.'));speak(lang);
+</script></body></html>
